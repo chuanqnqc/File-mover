@@ -378,4 +378,20 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get historyFile => 'History file';
+
+  @override
+  String get closeWhileWorkingTitle => 'FileMover is still working';
+
+  @override
+  String get closeWhileWorkingBody =>
+      'Closing now would interrupt this operation. FileMover can stop safely first: it restores the original state, or finishes if the final switch has started, and then closes.';
+
+  @override
+  String get stopSafelyAndClose => 'Stop safely and close';
+
+  @override
+  String get keepWorking => 'Keep working';
+
+  @override
+  String get closingWhenSafe => 'FileMover will close when it is safe…';
 }

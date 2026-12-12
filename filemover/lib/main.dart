@@ -1,3 +1,6 @@
+import 'dart:ui' show AppExitResponse, AppExitType;
+
+import 'package:flutter/services.dart' show ServicesBinding;
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +9,7 @@ import 'languages.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'localized_diagnostics.dart';
 import 'migration_service.dart';
+import 'version.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -17,9 +21,18 @@ Future<void> main() async {
   runApp(MyApp(service: WindowsMigrationService(), languages: languages));
 }
 
+Future<void> _exitApplication() =>
+    ServicesBinding.instance.exitApplication(AppExitType.required);
+
 class MyApp extends StatefulWidget {
-  const MyApp({super.key, required this.service, this.languages});
+  const MyApp({
+    super.key,
+    required this.service,
+    this.languages,
+    this.exit = _exitApplication,
+  });
   final MigrationService service;
+  final Future<void> Function() exit;
   final AppLanguages? languages;
   @override
   State<MyApp> createState() => _MyAppState();
@@ -54,7 +67,11 @@ class _MyAppState extends State<MyApp> {
           border: OutlineInputBorder(),
         ),
       ),
-      home: MigrationPage(service: widget.service, languages: languages),
+      home: MigrationPage(
+        service: widget.service,
+        languages: languages,
+        exit: widget.exit,
+      ),
     ),
   );
 }
@@ -73,6 +90,8 @@ String bytes(num value) {
 /// Success messages, kept as values so they follow the selected language.
 enum _Notice { moved, undone, recovered }
 
+const _cancellablePhases = ['Checking', 'Copying', 'Verifying'];
+
 const _finishedStates = ['complete', 'undone', 'rolledBack', 'unreadable'];
 
 class MigrationPage extends StatefulWidget {
@@ -80,8 +99,10 @@ class MigrationPage extends StatefulWidget {
     super.key,
     required this.service,
     required this.languages,
+    required this.exit,
   });
   final MigrationService service;
+  final Future<void> Function() exit;
   final AppLanguages languages;
   @override
   State<MigrationPage> createState() => _MigrationPageState();
@@ -141,6 +162,9 @@ class _MigrationPageState extends State<MigrationPage> {
   List<JsonMap> _history = [];
   JsonMap? _review, _progress;
   bool _busy = false, _cancelRequested = false;
+  // True while the worker may be changing folders.
+  bool _changingFiles = false, _closing = false, _closeDialogOpen = false;
+  late final AppLifecycleListener _lifecycle;
   String? _message;
   _Notice? _notice;
   bool get _pending =>
@@ -148,11 +172,13 @@ class _MigrationPageState extends State<MigrationPage> {
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
     _refresh();
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _source.dispose();
     _parent.dispose();
     super.dispose();
@@ -163,8 +189,60 @@ class _MigrationPageState extends State<MigrationPage> {
   Future<void> _refresh() => _execute(() async {
     _history = _records(await widget.service.run('history'));
   });
-  Future<void> _execute(Future<void> Function() action) async {
+  Future<AppExitResponse> _onExitRequested() async {
+    if (!_changingFiles) return AppExitResponse.exit;
+    if (_closing || _closeDialogOpen) return AppExitResponse.cancel;
+    _closeDialogOpen = true;
+    final close = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n.closeWhileWorkingTitle),
+        content: Text(l10n.closeWhileWorkingBody),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(l10n.stopSafelyAndClose),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(l10n.keepWorking),
+          ),
+        ],
+      ),
+    );
+    _closeDialogOpen = false;
+    if (close != true || !mounted) return AppExitResponse.cancel;
+    if (!_changingFiles) return AppExitResponse.exit;
+    // Close once the worker has restored the original folder or finished.
+    setState(() {
+      _closing = true;
+    });
+    if (_cancellablePhases.contains(_progress?['phase'])) await _cancel();
+    return AppExitResponse.cancel;
+  }
+
+  Future<void> _cancel() async {
+    if (_cancelRequested) return;
+    setState(() {
+      _cancelRequested = true;
+    });
+    try {
+      await widget.service.cancel();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _message = e.toString();
+        });
+      }
+    }
+  }
+
+  Future<void> _execute(
+    Future<void> Function() action, {
+    bool changesFiles = false,
+  }) async {
     if (_busy) return;
+    _changingFiles = changesFiles;
     setState(() {
       _busy = true;
       _cancelRequested = false;
@@ -182,13 +260,28 @@ class _MigrationPageState extends State<MigrationPage> {
         /* Preserve the original error. */
       }
     } finally {
+      _changingFiles = false;
       if (mounted) {
         setState(() {
           _busy = false;
           _progress = null;
         });
       }
+      if (_closing) {
+        await widget.exit();
+      }
     }
+  }
+
+  /// Overall progress, or null while the amount of work is unknown.
+  double? get _fraction {
+    final total = _progress?['workTotal'] as num? ?? 0;
+    return total > 0 ? (_progress!['work'] as num) / total : null;
+  }
+
+  String _withPercent(String label) {
+    final fraction = _fraction;
+    return fraction == null ? label : '$label · ${(fraction * 100).floor()}%';
   }
 
   void _onProgress(JsonMap value) {
@@ -196,6 +289,8 @@ class _MigrationPageState extends State<MigrationPage> {
       setState(() {
         _progress = value;
       });
+      // Closing was confirmed before the worker could be cancelled.
+      if (_closing && _cancellablePhases.contains(value['phase'])) _cancel();
     }
   }
 
@@ -308,7 +403,7 @@ class _MigrationPageState extends State<MigrationPage> {
       );
       _review = null;
       _notice = _Notice.moved;
-    });
+    }, changesFiles: true);
   }
 
   Future<void> _undo(JsonMap record) async {
@@ -341,7 +436,7 @@ class _MigrationPageState extends State<MigrationPage> {
         ),
       );
       _notice = _Notice.undone;
-    });
+    }, changesFiles: true);
   }
 
   Future<void> _recover(JsonMap record) => _execute(() async {
@@ -353,7 +448,7 @@ class _MigrationPageState extends State<MigrationPage> {
       ),
     );
     _notice = _Notice.recovered;
-  });
+  }, changesFiles: true);
   Widget _detail(String label, String value) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: Column(
@@ -523,16 +618,18 @@ class _MigrationPageState extends State<MigrationPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(switch (_progress?['phase']) {
-                        'Copying' => l10n.copying,
-                        'Verifying' => l10n.verifying,
-                        'Recovering' => l10n.recovering,
-                        'Switching locations' => l10n.switchingLocations,
-                        'Cleaning up' => l10n.cleaningUp,
-                        _ => l10n.checkingOperation,
-                      }),
+                      Text(
+                        _withPercent(switch (_progress?['phase']) {
+                          'Copying' => l10n.copying,
+                          'Verifying' => l10n.verifying,
+                          'Recovering' => l10n.recovering,
+                          'Switching locations' => l10n.switchingLocations,
+                          'Cleaning up' => l10n.cleaningUp,
+                          _ => l10n.checkingOperation,
+                        }),
+                      ),
                       const SizedBox(height: 12),
-                      const LinearProgressIndicator(),
+                      LinearProgressIndicator(value: _fraction),
                       if (_progress != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 12),
@@ -542,28 +639,14 @@ class _MigrationPageState extends State<MigrationPage> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                      if ([
-                        'Checking',
-                        'Copying',
-                        'Verifying',
-                      ].contains(_progress?['phase']))
+                      if (_closing)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Text(l10n.closingWhenSafe),
+                        ),
+                      if (_cancellablePhases.contains(_progress?['phase']))
                         TextButton(
-                          onPressed: _cancelRequested
-                              ? null
-                              : () async {
-                                  setState(() {
-                                    _cancelRequested = true;
-                                  });
-                                  try {
-                                    await widget.service.cancel();
-                                  } catch (e) {
-                                    if (mounted) {
-                                      setState(() {
-                                        _message = e.toString();
-                                      });
-                                    }
-                                  }
-                                },
+                          onPressed: _cancelRequested ? null : _cancel,
                           child: Text(
                             _cancelRequested
                                 ? l10n.cancellationRequested
@@ -606,6 +689,11 @@ class _MigrationPageState extends State<MigrationPage> {
             for (final record in _history) _historyCard(record),
             const SizedBox(height: 24),
             Text(l10n.closeApplicationsUsingTheFolderLive),
+            const SizedBox(height: 12),
+            Text(
+              'FileMover $appVersion',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           ],
         ),
       ),

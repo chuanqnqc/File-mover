@@ -338,4 +338,20 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get historyFile => '历史记录文件';
+
+  @override
+  String get closeWhileWorkingTitle => 'FileMover 仍在运行';
+
+  @override
+  String get closeWhileWorkingBody =>
+      '现在关闭会中断此操作。FileMover 可以先安全停止：恢复原始状态；如果最终切换已开始，则先完成操作，然后关闭。';
+
+  @override
+  String get stopSafelyAndClose => '安全停止并关闭';
+
+  @override
+  String get keepWorking => '继续运行';
+
+  @override
+  String get closingWhenSafe => 'FileMover 将在安全时关闭…';
 }

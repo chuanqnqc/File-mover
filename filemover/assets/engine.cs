@@ -34,8 +34,16 @@ public static class Engine {
         Console.WriteLine(Json.Serialize(new { type = type, data = data }));
         Console.Out.Flush();
     }
+    // Bytes processed across every pass of a migration. WorkTotal is 0 when the amount is unknown.
+    static long Work, WorkTotal, checkedBytes;
+    static int lastTick;
     static void Progress(string phase, string path, long done, long total) {
-        Emit("progress", new { phase = phase, path = path, done = done, total = total });
+        lastTick = Environment.TickCount;
+        Emit("progress", new { phase = phase, path = path, done = done, total = total, work = Math.Min(Work, WorkTotal), workTotal = WorkTotal });
+    }
+    static void Advance(string phase, string path, long bytes) {
+        Work += bytes;
+        if (unchecked(Environment.TickCount - lastTick) >= 200) Progress(phase, path, 0, 0);
     }
     static void CheckCancel() {
         if (CancelPath != null && File.Exists(CancelPath)) throw new OperationCanceledException("Cancelled. Restoring the original folder.");
@@ -49,7 +57,7 @@ public static class Engine {
             try {
                 try { acquired = mutex.WaitOne(0); } catch (AbandonedMutexException) { acquired = true; }
                 if (!acquired) throw new IOException("Another FileMover operation is running. Wait for it to finish.");
-                CancelPath = null;
+                CancelPath = null; Work = WorkTotal = 0;
                 if (q.action == "move" || q.action == "undo" || q.action == "preflight" || q.action == "undoPreflight") {
                     CancelPath = Path.Combine(Root, "cancel");
                     if (File.Exists(CancelPath)) File.Delete(CancelPath);
@@ -163,7 +171,7 @@ public static class Engine {
             if (source.Length + 51 + suffix >= 248 || parent.Length + 50 + suffix >= 248 || destination.Length + suffix >= 248)
                 throw new IOException("A path is too long for this version's Windows worker. Shorten the source/destination paths before migrating.");
         }
-        long size = manifest.Sum(e => e.size);
+        long size = checkedBytes = manifest.Sum(e => e.size);
         long reserve = Math.Max(256L * 1024 * 1024, (long)Math.Ceiling(size * .05));
         long free = new DriveInfo(Path.GetPathRoot(parent)).AvailableFreeSpace;
         if (free < size + reserve) throw new IOException("Insufficient disk space. Need " + (size + reserve) + " bytes; available " + free + ".");
@@ -215,10 +223,10 @@ public static class Engine {
                 Progress("Verifying", relative + suffix, 0, stream.Value);
                 using (var input = Native.DataStream(streamPath, false))
                 using (var sha = SHA256.Create()) {
-                    byte[] buffer = new byte[1024 * 1024]; int n; long done = 0;
+                    byte[] buffer = new byte[1024 * 1024]; int n;
                     while ((n = input.Read(buffer, 0, buffer.Length)) != 0) {
-                        CheckCancel(); sha.TransformBlock(buffer, 0, n, buffer, 0); done += n;
-                        if (done % (16 * 1024 * 1024) == 0) Progress("Verifying", relative + suffix, done, stream.Value);
+                        CheckCancel(); sha.TransformBlock(buffer, 0, n, buffer, 0);
+                        Advance("Verifying", relative + suffix, n);
                     }
                     sha.TransformFinalBlock(new byte[0], 0, 0); digest = BitConverter.ToString(sha.Hash).Replace("-", "");
                 }
@@ -245,14 +253,14 @@ public static class Engine {
             if ((attrs & FileAttributes.ReparsePoint) != 0) throw new IOException("Folder changed: a reparse point appeared: " + child);
             Progress("Copying", child, 0, 0);
             if ((attrs & FileAttributes.Directory) != 0) { Directory.CreateDirectory(dest); CopyTree(child, dest); }
-            else Native.Copy(child, dest, CheckCancel);
+            else Native.Copy(child, dest, CheckCancel, bytes => Advance("Copying", child, bytes));
         }
         // Copy directory streams too; CopyFileEx handles file streams and attributes.
         foreach (var stream in Native.Streams(source).Where(s => s.Key != "::$DATA")) {
             using (var input = Native.DataStream(source + stream.Key, false))
             using (var output = Native.DataStream(target + stream.Key, true)) {
                 byte[] buffer = new byte[1024 * 1024]; int n;
-                while ((n = input.Read(buffer, 0, buffer.Length)) > 0) { CheckCancel(); output.Write(buffer, 0, n); }
+                while ((n = input.Read(buffer, 0, buffer.Length)) > 0) { CheckCancel(); output.Write(buffer, 0, n); Advance("Copying", source, n); }
                 output.Flush(true);
             }
         }
@@ -269,6 +277,8 @@ public static class Engine {
     }
     static void Migrate(string source, string parent, Record old) {
         Preflight(source, parent, old != null);
+        // Every byte is read four times: hash the source, copy it, hash the copy, and hash the source again.
+        WorkTotal = checkedBytes * 4;
         source = Normal(source); parent = Normal(parent, true);
         string id = Guid.NewGuid().ToString("N");
         var r = new Record { id = id, source = old == null ? source : old.source,
@@ -362,7 +372,7 @@ public static class Engine {
         r.message = ""; r.manifest = null; Save(r, "complete");
     }
     static void Recover(Record r) {
-        CancelPath = null;
+        CancelPath = null; WorkTotal = 0;
         if (Finished(r.state)) return;
         if (r.state == "committed" || r.state == "cleanupPending") { Cleanup(r); return; }
         Progress("Recovering", r.source, 0, 0);
@@ -442,10 +452,10 @@ internal static class Native {
         } finally { FindClose(handle); }
         return result.OrderBy(s => s.Key, StringComparer.OrdinalIgnoreCase).ToList();
     }
-    internal static void Copy(string source, string destination, Action check) {
-        bool cancelled = false; int cancel = 0;
+    internal static void Copy(string source, string destination, Action check, Action<long> advance) {
+        bool cancelled = false; int cancel = 0; long copied = 0;
         CopyProgress callback = delegate(long a, long b, long c, long d, uint e, uint f, IntPtr g, IntPtr h, IntPtr i) {
-            try { check(); return 0; } catch (OperationCanceledException) { cancelled = true; return 1; }
+            try { check(); advance(b - copied); copied = b; return 0; } catch (OperationCanceledException) { cancelled = true; return 1; }
         };
         if (!CopyFileEx(source, destination, callback, IntPtr.Zero, ref cancel, 1)) {
             if (cancelled) throw new OperationCanceledException("Migration cancelled."); throw Error(source);

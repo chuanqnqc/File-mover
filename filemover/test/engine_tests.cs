@@ -71,6 +71,18 @@ public static class EngineTests {
             Assert(File.ReadAllText(Path.Combine(source, "new.txt")) == "new data", "Undo lost new file");
             Assert(!Directory.Exists(Target(root)), "Undo did not clean destination");
         });
+        Test("overall progress only grows and reaches the total", delegate {
+            string root = Fixture("progress"); File.WriteAllBytes(Path.Combine(Source(root), "data.bin"), new byte[5 * 1024 * 1024 + 7]);
+            long previous = 0, total = 0;
+            Success(Move(root, line => {
+                var data = Json.Deserialize<Dictionary<string, object>>(line)["data"] as Dictionary<string, object>;
+                if (data == null || !data.ContainsKey("workTotal")) return;
+                long work = Convert.ToInt64(data["work"]), all = Convert.ToInt64(data["workTotal"]);
+                if (all == 0) return;
+                Assert(work >= previous && work <= all, "Progress went backwards"); previous = work; total = all;
+            }));
+            Assert(total == 4 * (5 * 1024 * 1024 + 7 + 16) && previous == total, "Progress ended at " + previous + " of " + total);
+        });
         Test("existing destination is never overwritten", delegate {
             string root = Fixture("collision"); Directory.CreateDirectory(Target(root));
             File.WriteAllText(Path.Combine(Target(root), "sentinel"), "keep");

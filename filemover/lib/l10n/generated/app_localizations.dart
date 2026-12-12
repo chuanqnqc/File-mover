@@ -721,6 +721,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'History file'**
   String get historyFile;
+
+  /// No description provided for @closeWhileWorkingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'FileMover is still working'**
+  String get closeWhileWorkingTitle;
+
+  /// No description provided for @closeWhileWorkingBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Closing now would interrupt this operation. FileMover can stop safely first: it restores the original state, or finishes if the final switch has started, and then closes.'**
+  String get closeWhileWorkingBody;
+
+  /// No description provided for @stopSafelyAndClose.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop safely and close'**
+  String get stopSafelyAndClose;
+
+  /// No description provided for @keepWorking.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep working'**
+  String get keepWorking;
+
+  /// No description provided for @closingWhenSafe.
+  ///
+  /// In en, this message translates to:
+  /// **'FileMover will close when it is safe…'**
+  String get closingWhenSafe;
 }
 
 class _AppLocalizationsDelegate

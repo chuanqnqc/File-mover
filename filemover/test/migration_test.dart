@@ -1,9 +1,14 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' show AppExitResponse;
+
 import 'package:filemover/l10n/generated/app_localizations_en.dart';
 import 'package:filemover/l10n/generated/app_localizations_zh.dart';
 import 'package:filemover/languages.dart';
 import 'package:filemover/localized_diagnostics.dart';
 import 'package:filemover/main.dart';
 import 'package:filemover/migration_service.dart';
+import 'package:filemover/version.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -11,6 +16,8 @@ class FakeService implements MigrationService {
   final calls = <String>[];
   List<JsonMap> history = [];
   bool fail = false;
+  Completer<void>? moving;
+  void Function(JsonMap)? report;
   @override
   Future<String?> pickFolder() async => r'C:\Example';
   @override
@@ -39,13 +46,19 @@ class FakeService implements MigrationService {
         'free': 1000000000,
       };
     }
+    if (action == 'move' && moving != null) {
+      report = onProgress;
+      await moving!.future;
+    }
     if (action == 'recover') history = [];
     return history;
   }
 }
 
 Future<void> checkFolders(WidgetTester tester, FakeService service) async {
-  await tester.pumpWidget(MyApp(service: service));
+  await tester.pumpWidget(
+    MyApp(service: service, exit: () async => service.calls.add('exit')),
+  );
   await tester.pumpAndSettle();
   await tester.enterText(find.byType(TextField).at(0), r'C:\Games\Example');
   await tester.enterText(find.byType(TextField).at(1), r'D:\Moved');
@@ -54,7 +67,86 @@ Future<void> checkFolders(WidgetTester tester, FakeService service) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> startMove(WidgetTester tester, FakeService service) async {
+  await tester.binding.setSurfaceSize(const Size(1200, 1600));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  service.moving = Completer<void>();
+  await checkFolders(tester, service);
+  await tester.tap(find.text('Apply move'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byType(Checkbox));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Confirm and move'));
+  await tester.pump(const Duration(seconds: 1));
+}
+
 void main() {
+  test('displayed version matches pubspec', () {
+    final version = RegExp(
+      r'^version: ([\d.]+)',
+      multiLine: true,
+    ).firstMatch(File('pubspec.yaml').readAsStringSync())![1];
+    expect(appVersion, version);
+  });
+
+  testWidgets('progress bar shows overall progress', (tester) async {
+    final service = FakeService();
+    await startMove(tester, service);
+    service.report!({
+      'phase': 'Copying',
+      'path': 'a.bin',
+      'work': 42,
+      'workTotal': 100,
+    });
+    await tester.pump();
+    expect(find.text('Copying · 42%'), findsOneWidget);
+    expect(
+      tester
+          .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator))
+          .value,
+      0.42,
+    );
+    service.moving!.complete();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('closing during a move asks, stops safely, then exits', (
+    tester,
+  ) async {
+    final service = FakeService();
+    await startMove(tester, service);
+
+    var response = tester.binding.handleRequestAppExit();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.text('Keep working'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(await response, AppExitResponse.cancel);
+    expect(service.calls, isNot(contains('cancel')));
+
+    // Confirmed before any progress arrived: cancel at the first chance.
+    response = tester.binding.handleRequestAppExit();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.text('Stop safely and close'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(await response, AppExitResponse.cancel);
+    expect(service.calls, isNot(contains('cancel')));
+    service.report!({'phase': 'Copying', 'path': 'a.bin'});
+    service.report!({'phase': 'Copying', 'path': 'b.bin'});
+    await tester.pump();
+    expect(service.calls.where((c) => c == 'cancel').length, 1);
+    expect(service.calls, isNot(contains('exit')));
+
+    service.moving!.complete();
+    await tester.pumpAndSettle();
+    expect(service.calls.last, 'exit');
+  });
+
+  testWidgets('closing while idle does not ask', (tester) async {
+    await tester.pumpWidget(MyApp(service: FakeService()));
+    await tester.pumpAndSettle();
+    expect(await tester.binding.handleRequestAppExit(), AppExitResponse.exit);
+  });
+
   test('data folder falls back to the user profile', () {
     expect(
       fileMoverDirectory({'LOCALAPPDATA': r'C:\Local'}),

@@ -103,5 +103,10 @@
   "recoveryNeedsAttention": "恢复需要处理：",
   "unreadableHistoryEntry": "无法读取的历史记录",
   "unreadableHistoryHelp": "FileMover 无法读取此记录，因此无法恢复或撤销该操作。如果该操作曾中断，请在原文件夹旁边和目标位置查找名称以 {id} 结尾的文件夹。未更改或删除任何内容。",
-  "historyFile": "历史记录文件"
+  "historyFile": "历史记录文件",
+  "closeWhileWorkingTitle": "FileMover 仍在运行",
+  "closeWhileWorkingBody": "现在关闭会中断此操作。FileMover 可以先安全停止：恢复原始状态；如果最终切换已开始，则先完成操作，然后关闭。",
+  "stopSafelyAndClose": "安全停止并关闭",
+  "keepWorking": "继续运行",
+  "closingWhenSafe": "FileMover 将在安全时关闭…"
 }

@@ -19,6 +19,8 @@ destination, creates a junction through Windows APIs, verifies access through
 the junction, commits the journal, then removes the backup. The original path
 can be briefly unavailable during migration. Cancellation before the final
 switch rolls back safely; the final switch completes before cancellation.
+Closing the window during an operation asks first, then stops the same safe way
+before the app exits.
 
 **History & recovery** lists incomplete operations after a restart. Recover the
 original location or retry committed cleanup before starting another operation.
@@ -104,3 +106,20 @@ conflicts, and interrupted journal states. They retain workspace fixtures for
 inspection. Cross-volume testing requires `TEMP` on a different fixed NTFS drive
 from the repository; otherwise that one test is reported as `SKIP`. The release executable is under
 `build/windows/x64/runner/Release/`; distribute the entire Release folder.
+
+## Release an installer
+
+Requires [Inno Setup 7](https://jrsoftware.org/isdl.php).
+
+1. Raise `version` in `pubspec.yaml` and `appVersion` in `lib/version.dart`.
+2. Run the tests above, then:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File installer/build.ps1
+```
+
+This creates `build/installer/FileMover-Setup-<version>.exe`, including the
+Visual C++ runtime. Keep the `AppId` in `installer/filemover.iss` unchanged so
+new versions upgrade existing installs. Uninstalling keeps
+`%LOCALAPPDATA%\FileMover`, because undo and recovery need its journals. The
+installer is not code-signed, so Windows SmartScreen may warn about it.

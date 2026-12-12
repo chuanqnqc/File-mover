@@ -147,5 +147,10 @@
       }
     }
   },
-  "historyFile": "History file"
+  "historyFile": "History file",
+  "closeWhileWorkingTitle": "FileMover is still working",
+  "closeWhileWorkingBody": "Closing now would interrupt this operation. FileMover can stop safely first: it restores the original state, or finishes if the final switch has started, and then closes.",
+  "stopSafelyAndClose": "Stop safely and close",
+  "keepWorking": "Keep working",
+  "closingWhenSafe": "FileMover will close when it is safe…"
 }
