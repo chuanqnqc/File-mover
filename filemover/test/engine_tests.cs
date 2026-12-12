@@ -177,6 +177,7 @@ public static class EngineTests {
                 Success(Call(root, "recover", null, null, id, null));
                 Assert(File.ReadAllText(Path.Combine(source, "hello.txt")) == "original content", "Recovery lost contents");
                 Assert(Latest(root).state == (index >= 9 ? "complete" : "rolledBack"), "Unexpected recovery outcome");
+                if (index >= 6 && index < 9) Assert(!Directory.Exists(r.destination) && File.Exists(Path.Combine(r.stage, "hello.txt")), "Published copy blocks a retry");
             });
         }
         string[] undoPhases = { "prepared", "creatingStage", "copying", "verifying", "removingJunction", "restoringSource", "committed", "cleanupPending" };

@@ -353,5 +353,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get keepWorking => '继续运行';
 
   @override
+  String get windowsIsBlockingFolderLinks =>
+      'Windows 阻止了本次运行的 FileMover 使用文件夹链接。请关闭后从“开始”菜单重新打开。';
+
+  @override
   String get closingWhenSafe => 'FileMover 将在安全时关闭…';
 }

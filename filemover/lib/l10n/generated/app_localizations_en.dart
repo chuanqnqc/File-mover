@@ -393,5 +393,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get keepWorking => 'Keep working';
 
   @override
+  String get windowsIsBlockingFolderLinks =>
+      'Windows is blocking folder links for this run of FileMover. Close it and open it again from the Start menu.';
+
+  @override
   String get closingWhenSafe => 'FileMover will close when it is safe…';
 }

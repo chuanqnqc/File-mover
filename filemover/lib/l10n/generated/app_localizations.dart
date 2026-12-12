@@ -746,6 +746,12 @@ abstract class AppLocalizations {
   /// **'Keep working'**
   String get keepWorking;
 
+  /// No description provided for @windowsIsBlockingFolderLinks.
+  ///
+  /// In en, this message translates to:
+  /// **'Windows is blocking folder links for this run of FileMover. Close it and open it again from the Start menu.'**
+  String get windowsIsBlockingFolderLinks;
+
   /// No description provided for @closingWhenSafe.
   ///
   /// In en, this message translates to:

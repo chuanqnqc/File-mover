@@ -1,6 +1,5 @@
-import 'dart:ui' show AppExitResponse, AppExitType;
+import 'dart:io' show File;
 
-import 'package:flutter/services.dart' show ServicesBinding;
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +9,7 @@ import 'l10n/generated/app_localizations.dart';
 import 'localized_diagnostics.dart';
 import 'migration_service.dart';
 import 'version.dart';
+import 'window_guard.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -18,21 +18,24 @@ Future<void> main() async {
     systemLocale: WidgetsBinding.instance.platformDispatcher.locale
         .toLanguageTag(),
   );
-  runApp(MyApp(service: WindowsMigrationService(), languages: languages));
+  runApp(
+    MyApp(
+      service: WindowsMigrationService(),
+      window: WindowsWindowGuard(),
+      languages: languages,
+    ),
+  );
 }
-
-Future<void> _exitApplication() =>
-    ServicesBinding.instance.exitApplication(AppExitType.required);
 
 class MyApp extends StatefulWidget {
   const MyApp({
     super.key,
     required this.service,
+    required this.window,
     this.languages,
-    this.exit = _exitApplication,
   });
   final MigrationService service;
-  final Future<void> Function() exit;
+  final WindowGuard window;
   final AppLanguages? languages;
   @override
   State<MyApp> createState() => _MyAppState();
@@ -70,7 +73,7 @@ class _MyAppState extends State<MyApp> {
       home: MigrationPage(
         service: widget.service,
         languages: languages,
-        exit: widget.exit,
+        window: widget.window,
       ),
     ),
   );
@@ -99,10 +102,10 @@ class MigrationPage extends StatefulWidget {
     super.key,
     required this.service,
     required this.languages,
-    required this.exit,
+    required this.window,
   });
   final MigrationService service;
-  final Future<void> Function() exit;
+  final WindowGuard window;
   final AppLanguages languages;
   @override
   State<MigrationPage> createState() => _MigrationPageState();
@@ -164,7 +167,6 @@ class _MigrationPageState extends State<MigrationPage> {
   bool _busy = false, _cancelRequested = false;
   // True while the worker may be changing folders.
   bool _changingFiles = false, _closing = false, _closeDialogOpen = false;
-  late final AppLifecycleListener _lifecycle;
   String? _message;
   _Notice? _notice;
   bool get _pending =>
@@ -172,13 +174,13 @@ class _MigrationPageState extends State<MigrationPage> {
   @override
   void initState() {
     super.initState();
-    _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
-    _refresh();
+    widget.window.onCloseRequested = _onCloseRequested;
+    _refresh().then((_) => _offerRetry());
   }
 
   @override
   void dispose() {
-    _lifecycle.dispose();
+    widget.window.onCloseRequested = null;
     _source.dispose();
     _parent.dispose();
     super.dispose();
@@ -189,9 +191,10 @@ class _MigrationPageState extends State<MigrationPage> {
   Future<void> _refresh() => _execute(() async {
     _history = _records(await widget.service.run('history'));
   });
-  Future<AppExitResponse> _onExitRequested() async {
-    if (!_changingFiles) return AppExitResponse.exit;
-    if (_closing || _closeDialogOpen) return AppExitResponse.cancel;
+
+  /// The window was asked to close while files are being changed.
+  Future<void> _onCloseRequested() async {
+    if (!_changingFiles || _closing || _closeDialogOpen) return;
     _closeDialogOpen = true;
     final close = await showDialog<bool>(
       context: context,
@@ -211,14 +214,13 @@ class _MigrationPageState extends State<MigrationPage> {
       ),
     );
     _closeDialogOpen = false;
-    if (close != true || !mounted) return AppExitResponse.cancel;
-    if (!_changingFiles) return AppExitResponse.exit;
+    if (close != true || !mounted) return;
+    if (!_changingFiles) return widget.window.close();
     // Close once the worker has restored the original folder or finished.
     setState(() {
       _closing = true;
     });
     if (_cancellablePhases.contains(_progress?['phase'])) await _cancel();
-    return AppExitResponse.cancel;
   }
 
   Future<void> _cancel() async {
@@ -251,6 +253,7 @@ class _MigrationPageState extends State<MigrationPage> {
       _progress = null;
     });
     try {
+      if (changesFiles) await widget.window.setBusy(true);
       await action();
     } catch (e) {
       _message = e.toString();
@@ -268,7 +271,9 @@ class _MigrationPageState extends State<MigrationPage> {
         });
       }
       if (_closing) {
-        await widget.exit();
+        await widget.window.close();
+      } else if (changesFiles) {
+        await widget.window.setBusy(false);
       }
     }
   }
@@ -292,6 +297,18 @@ class _MigrationPageState extends State<MigrationPage> {
       // Closing was confirmed before the worker could be cancelled.
       if (_closing && _cancellablePhases.contains(value['phase'])) _cancel();
     }
+  }
+
+  /// After a restart, fills in the folders of a move that was stopped or failed.
+  void _offerRetry() {
+    if (!mounted || _history.isEmpty) return;
+    final last = _history.first;
+    if (last['state'] != 'rolledBack' || last['direction'] != 'move') return;
+    if (_source.text.isNotEmpty || _parent.text.isNotEmpty) return;
+    setState(() {
+      _source.text = last['source'] as String;
+      _parent.text = File(last['destination'] as String).parent.path;
+    });
   }
 
   Future<void> _pick(TextEditingController controller) async {

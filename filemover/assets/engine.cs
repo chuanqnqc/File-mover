@@ -159,6 +159,7 @@ public static class Engine {
             if (!drive.IsReady || drive.DriveType != DriveType.Fixed || !Equal(drive.DriveFormat, "NTFS"))
                 throw new IOException("Only fixed local NTFS volumes are supported in this version.");
         }
+        if (Native.JunctionsBlocked()) throw new IOException("Windows is blocking folder links for this run of FileMover. Close it and open it again from the Start menu.");
         // Probe create/delete access without touching any user file.
         Probe(parent); Probe(Path.GetDirectoryName(source));
         using (Native.Open(source, Native.DELETE | Native.READ_CONTROL, 7)) { }
@@ -383,6 +384,10 @@ public static class Engine {
                 Directory.Move(r.backup, r.source);
             }
             if (!Owned(r.source, r.sourceId)) throw new IOException("Original path is occupied by an unexpected directory: " + r.source);
+            // A copy that was already published would block a retry. Give it back its staging name.
+            if (Owned(r.destination, r.stageId) && !Exists(r.stage)) {
+                try { Directory.Move(r.destination, r.stage); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
             // Leave copied data intact on failure. It can be inspected or removed manually after recovery.
             r.message = (r.message ?? "") + " Original folder restored. Any staging/destination copy is retained for inspection.";
         } else {
@@ -470,6 +475,15 @@ internal static class Native {
         File.SetAttributes(destination, attributes);
     }
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool FlushFileBuffers(SafeFileHandle handle);
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetProcessMitigationPolicy(IntPtr process, int policy, out uint flags, IntPtr size);
+    // ProcessRedirectionTrustPolicy can be inherited from the program that started FileMover.
+    // When enforced, this process cannot follow junctions created without administrator rights.
+    internal static bool JunctionsBlocked() {
+        uint flags;
+        try { return GetProcessMitigationPolicy(GetCurrentProcess(), 16, out flags, new IntPtr(4)) && (flags & 1) != 0; }
+        catch (EntryPointNotFoundException) { return false; }
+    }
     internal static void CreateJunction(string path, string target) {
         if (Attributes(path) != UInt32.MaxValue) throw new IOException("Junction path is occupied: " + path);
         Directory.CreateDirectory(path);

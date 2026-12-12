@@ -20,6 +20,9 @@ VersionInfoProductName=FileMover
 VersionInfoDescription=FileMover Setup
 ; Held by the worker while it runs, so setup and uninstall wait for a move to finish.
 AppMutex=FileMover.DirectoryMigration.v1
+; Setup's RedirectionGuard is inherited by the app it opens on the last page, and
+; blocks access through the junctions that FileMover creates.
+RedirectionGuard=no
 ; Installs for the current user without administrator rights; the user can
 ; choose to install for everyone instead.
 PrivilegesRequired=lowest

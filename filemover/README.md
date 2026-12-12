@@ -24,8 +24,9 @@ before the app exits.
 
 **History & recovery** lists incomplete operations after a restart. Recover the
 original location or retry committed cleanup before starting another operation.
-On failure, partial destination/staging copies are retained for inspection; their
-paths appear in History. Remove retained copies manually only after checking
+On failure, the partial copy is retained as a `.filemover-stage-…` folder in the
+destination parent for inspection; its path appears in History, and the folders
+are filled in again after a restart so the move can be retried. Remove retained copies manually only after checking
 your restored data. Recovery stops when an unexpected directory occupies a path.
 The app never recursively deletes a junction target during cleanup.
 

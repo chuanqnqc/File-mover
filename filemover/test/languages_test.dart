@@ -5,7 +5,7 @@ import 'package:filemover/main.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'migration_test.dart' show FakeService;
+import 'migration_test.dart' show FakeService, FakeWindow;
 
 void main() {
   test(
@@ -37,7 +37,11 @@ void main() {
     (tester) async {
       final languages = AppLanguages.english();
       await tester.pumpWidget(
-        MyApp(service: FakeService(), languages: languages),
+        MyApp(
+          service: FakeService(),
+          window: FakeWindow(),
+          languages: languages,
+        ),
       );
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).first, r'C:\Games\Example');

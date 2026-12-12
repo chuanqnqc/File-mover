@@ -31,6 +31,10 @@ class FlutterWindow : public Win32Window {
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> folder_channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> window_channel_;
+
+  // True while an operation is changing files; closing then asks first.
+  bool busy_ = false;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

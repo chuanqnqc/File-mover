@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show AppExitResponse;
 
 import 'package:filemover/l10n/generated/app_localizations_en.dart';
 import 'package:filemover/l10n/generated/app_localizations_zh.dart';
@@ -9,10 +8,24 @@ import 'package:filemover/localized_diagnostics.dart';
 import 'package:filemover/main.dart';
 import 'package:filemover/migration_service.dart';
 import 'package:filemover/version.dart';
+import 'package:filemover/window_guard.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+class FakeWindow implements WindowGuard {
+  bool busy = false;
+  int closed = 0;
+  void Function()? requestClose;
+  @override
+  set onCloseRequested(void Function()? callback) => requestClose = callback;
+  @override
+  Future<void> setBusy(bool value) async => busy = value;
+  @override
+  Future<void> close() async => closed++;
+}
+
 class FakeService implements MigrationService {
+  final window = FakeWindow();
   final calls = <String>[];
   List<JsonMap> history = [];
   bool fail = false;
@@ -56,9 +69,7 @@ class FakeService implements MigrationService {
 }
 
 Future<void> checkFolders(WidgetTester tester, FakeService service) async {
-  await tester.pumpWidget(
-    MyApp(service: service, exit: () async => service.calls.add('exit')),
-  );
+  await tester.pumpWidget(MyApp(service: service, window: service.window));
   await tester.pumpAndSettle();
   await tester.enterText(find.byType(TextField).at(0), r'C:\Games\Example');
   await tester.enterText(find.byType(TextField).at(1), r'D:\Moved');
@@ -116,35 +127,65 @@ void main() {
     final service = FakeService();
     await startMove(tester, service);
 
-    var response = tester.binding.handleRequestAppExit();
+    expect(service.window.busy, isTrue);
+    service.window.requestClose!();
     await tester.pump(const Duration(seconds: 1));
     await tester.tap(find.text('Keep working'));
     await tester.pump(const Duration(seconds: 1));
-    expect(await response, AppExitResponse.cancel);
     expect(service.calls, isNot(contains('cancel')));
 
     // Confirmed before any progress arrived: cancel at the first chance.
-    response = tester.binding.handleRequestAppExit();
+    service.window.requestClose!();
     await tester.pump(const Duration(seconds: 1));
     await tester.tap(find.text('Stop safely and close'));
     await tester.pump(const Duration(seconds: 1));
-    expect(await response, AppExitResponse.cancel);
     expect(service.calls, isNot(contains('cancel')));
     service.report!({'phase': 'Copying', 'path': 'a.bin'});
     service.report!({'phase': 'Copying', 'path': 'b.bin'});
     await tester.pump();
     expect(service.calls.where((c) => c == 'cancel').length, 1);
-    expect(service.calls, isNot(contains('exit')));
+    expect(service.window.closed, 0);
 
     service.moving!.complete();
     await tester.pumpAndSettle();
-    expect(service.calls.last, 'exit');
+    expect(service.window.closed, 1);
   });
 
-  testWidgets('closing while idle does not ask', (tester) async {
-    await tester.pumpWidget(MyApp(service: FakeService()));
+  testWidgets('window can close freely when no files are changing', (
+    tester,
+  ) async {
+    final service = FakeService();
+    await startMove(tester, service);
+    expect(service.window.busy, isTrue);
+    service.moving!.complete();
     await tester.pumpAndSettle();
-    expect(await tester.binding.handleRequestAppExit(), AppExitResponse.exit);
+    expect(service.window.busy, isFalse);
+    expect(service.window.closed, 0);
+  });
+
+  testWidgets('a stopped move fills in its folders after a restart', (
+    tester,
+  ) async {
+    final service = FakeService()
+      ..history = [
+        {
+          'id': 'test',
+          'source': r'C:\Games\Example',
+          'destination': r'D:\Moved\Example',
+          'state': 'rolledBack',
+          'direction': 'move',
+          'message': '',
+          'started': 'today',
+        },
+      ];
+    await tester.pumpWidget(MyApp(service: service, window: service.window));
+    await tester.pumpAndSettle();
+    String text(int index) => tester
+        .widget<TextField>(find.byType(TextField).at(index))
+        .controller!
+        .text;
+    expect(text(0), r'C:\Games\Example');
+    expect(text(1), r'D:\Moved');
   });
 
   test('data folder falls back to the user profile', () {
@@ -187,7 +228,7 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final languages = AppLanguages.english();
     await tester.pumpWidget(
-      MyApp(service: FakeService(), languages: languages),
+      MyApp(service: FakeService(), window: FakeWindow(), languages: languages),
     );
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).at(0), r'C:\Games\Example');
@@ -316,7 +357,7 @@ void main() {
           'started': 'today',
         },
       ];
-    await tester.pumpWidget(MyApp(service: service));
+    await tester.pumpWidget(MyApp(service: service, window: service.window));
     await tester.pumpAndSettle();
     expect(
       tester.widget<TextField>(find.byType(TextField).first).enabled,
@@ -347,7 +388,7 @@ void main() {
           'started': 'today',
         },
       ];
-    await tester.pumpWidget(MyApp(service: service));
+    await tester.pumpWidget(MyApp(service: service, window: service.window));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('Undo migration'),

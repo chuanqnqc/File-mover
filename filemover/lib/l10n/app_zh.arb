@@ -108,5 +108,6 @@
   "closeWhileWorkingBody": "现在关闭会中断此操作。FileMover 可以先安全停止：恢复原始状态；如果最终切换已开始，则先完成操作，然后关闭。",
   "stopSafelyAndClose": "安全停止并关闭",
   "keepWorking": "继续运行",
+  "windowsIsBlockingFolderLinks": "Windows 阻止了本次运行的 FileMover 使用文件夹链接。请关闭后从“开始”菜单重新打开。",
   "closingWhenSafe": "FileMover 将在安全时关闭…"
 }

@@ -55,6 +55,22 @@ bool FlutterWindow::OnCreate() {
     if (item) item->Release();
     dialog->Release();
   });
+  window_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "filemover/window",
+      &flutter::StandardMethodCodec::GetInstance());
+  window_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
+    if (call.method_name() == "setBusy") {
+      const auto* busy = std::get_if<bool>(call.arguments());
+      busy_ = busy && *busy;
+      result->Success();
+    } else if (call.method_name() == "close") {
+      busy_ = false;
+      result->Success();
+      PostMessage(GetHandle(), WM_CLOSE, 0, 0);
+    } else {
+      result->NotImplemented();
+    }
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -71,6 +87,7 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   folder_channel_.reset();
+  window_channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -82,6 +99,12 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // Files are being changed: let the app ask the user instead of closing.
+  if (message == WM_CLOSE && busy_ && window_channel_) {
+    window_channel_->InvokeMethod("closeRequested", nullptr);
+    return 0;
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

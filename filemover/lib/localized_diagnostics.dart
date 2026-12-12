@@ -85,6 +85,8 @@ String? localizedDiagnostic(
     'Migration cancelled.': l10n.migrationCancelled,
     'Recovery needs attention:': l10n.recoveryNeedsAttention,
     'Unexpected link:': l10n.unexpectedLink,
+    'Windows is blocking folder links for this run of FileMover. Close it and open it again from the Start menu.':
+        l10n.windowsIsBlockingFolderLinks,
   };
   final known = RegExp(summaries.keys.map(RegExp.escape).join('|'));
   final result = StringBuffer();
