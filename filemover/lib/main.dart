@@ -70,6 +70,11 @@ String bytes(num value) {
   return '${n.toStringAsFixed(unit == 0 ? 0 : 1)} ${units[unit]}';
 }
 
+/// Success messages, kept as values so they follow the selected language.
+enum _Notice { moved, undone, recovered }
+
+const _finishedStates = ['complete', 'undone', 'rolledBack', 'unreadable'];
+
 class MigrationPage extends StatefulWidget {
   const MigrationPage({
     super.key,
@@ -96,7 +101,6 @@ class _MigrationPageState extends State<MigrationPage> {
       if (mounted) {
         setState(() {
           _message = e.toString();
-          _error = true;
         });
       }
     } finally {
@@ -110,7 +114,7 @@ class _MigrationPageState extends State<MigrationPage> {
 
   Widget _diagnostic(String raw) {
     final summary =
-        localizedDiagnostic(raw, l10n) ??
+        localizedDiagnostic(raw, l10n, bytes) ??
         (widget.languages.selected == 'en'
             ? raw
             : l10n.operationFailedReviewTheOriginal);
@@ -118,7 +122,7 @@ class _MigrationPageState extends State<MigrationPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SelectableText(summary),
-        if (summary != raw)
+        if (summary != raw.trim())
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
             title: Text(l10n.originalDiagnosticDetails),
@@ -136,11 +140,11 @@ class _MigrationPageState extends State<MigrationPage> {
   final _source = TextEditingController(), _parent = TextEditingController();
   List<JsonMap> _history = [];
   JsonMap? _review, _progress;
-  bool _busy = false, _cancelRequested = false, _error = false;
+  bool _busy = false, _cancelRequested = false;
   String? _message;
-  bool get _pending => _history.any(
-    (r) => !['complete', 'undone', 'rolledBack'].contains(r['state']),
-  );
+  _Notice? _notice;
+  bool get _pending =>
+      _history.any((r) => !_finishedStates.contains(r['state']));
   @override
   void initState() {
     super.initState();
@@ -165,13 +169,13 @@ class _MigrationPageState extends State<MigrationPage> {
       _busy = true;
       _cancelRequested = false;
       _message = null;
+      _notice = null;
       _progress = null;
     });
     try {
       await action();
     } catch (e) {
       _message = e.toString();
-      _error = true;
       try {
         _history = _records(await widget.service.run('history'));
       } catch (_) {
@@ -208,7 +212,6 @@ class _MigrationPageState extends State<MigrationPage> {
       if (mounted) {
         setState(() {
           _message = e.toString();
-          _error = true;
         });
       }
     }
@@ -304,8 +307,7 @@ class _MigrationPageState extends State<MigrationPage> {
         ),
       );
       _review = null;
-      _message = 'Migration verified. The original path now points to the destination.';
-      _error = false;
+      _notice = _Notice.moved;
     });
   }
 
@@ -338,9 +340,7 @@ class _MigrationPageState extends State<MigrationPage> {
           onProgress: _onProgress,
         ),
       );
-      _message =
-          'Undo verified. Your current data is back at the original location.';
-      _error = false;
+      _notice = _Notice.undone;
     });
   }
 
@@ -352,8 +352,7 @@ class _MigrationPageState extends State<MigrationPage> {
         onProgress: _onProgress,
       ),
     );
-    _message = 'Recovery completed. Review the operation details below.';
-    _error = false;
+    _notice = _Notice.recovered;
   });
   Widget _detail(String label, String value) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
@@ -544,6 +543,7 @@ class _MigrationPageState extends State<MigrationPage> {
                           ),
                         ),
                       if ([
+                        'Checking',
                         'Copying',
                         'Verifying',
                       ].contains(_progress?['phase']))
@@ -560,7 +560,6 @@ class _MigrationPageState extends State<MigrationPage> {
                                     if (mounted) {
                                       setState(() {
                                         _message = e.toString();
-                                        _error = true;
                                       });
                                     }
                                   }
@@ -577,22 +576,23 @@ class _MigrationPageState extends State<MigrationPage> {
               ),
             if (_message != null)
               Card(
-                color: _error
-                    ? Theme.of(context).colorScheme.errorContainer
-                    : Theme.of(context).colorScheme.secondaryContainer,
+                color: Theme.of(context).colorScheme.errorContainer,
                 child: Padding(
                   padding: const EdgeInsets.all(20),
-                  child: _error
-                      ? _diagnostic(_message!)
-                      : SelectableText(switch (_message) {
-                          'Migration verified. The original path now points to the destination.' =>
-                            l10n.migrationVerifiedTheOriginalPathNow,
-                          'Undo verified. Your current data is back at the original location.' =>
-                            l10n.undoVerifiedYourCurrentDataIs,
-                          'Recovery completed. Review the operation details below.' =>
-                            l10n.recoveryCompletedReviewTheOperationDetails,
-                          _ => _message!,
-                        }),
+                  child: _diagnostic(_message!),
+                ),
+              ),
+            if (_notice != null)
+              Card(
+                color: Theme.of(context).colorScheme.secondaryContainer,
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: SelectableText(switch (_notice!) {
+                    _Notice.moved => l10n.migrationVerifiedTheOriginalPathNow,
+                    _Notice.undone => l10n.undoVerifiedYourCurrentDataIs,
+                    _Notice.recovered =>
+                      l10n.recoveryCompletedReviewTheOperationDetails,
+                  }),
                 ),
               ),
             const SizedBox(height: 28),
@@ -612,9 +612,30 @@ class _MigrationPageState extends State<MigrationPage> {
     ),
   );
 
+  Widget _unreadableCard(JsonMap r) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            l10n.unreadableHistoryEntry,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          Text(l10n.unreadableHistoryHelp(r['id'] as String? ?? '')),
+          const SizedBox(height: 12),
+          _detail(l10n.historyFile, r['backup'] as String? ?? ''),
+          Text(_date(r['started'] as String? ?? '')),
+        ],
+      ),
+    ),
+  );
+
   Widget _historyCard(JsonMap r) {
     final state = r['state'] as String;
-    final pending = !['complete', 'undone', 'rolledBack'].contains(state);
+    if (state == 'unreadable') return _unreadableCard(r);
+    final pending = !_finishedStates.contains(state);
     final cleanup = ['committed', 'cleanupPending'].contains(state);
     final labels = {
       'complete': l10n.completed,

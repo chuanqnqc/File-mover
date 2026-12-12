@@ -3,15 +3,18 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 
-class WindowsLanguageStore {
-  WindowsLanguageStore({File? settings, File? legacy})
-    : settings = settings ?? File('$_directory\\locale.txt'),
-      legacy = legacy ?? File('$_directory\\languages.json');
+import 'migration_service.dart' show fileMoverDirectory;
 
-  static String get _directory =>
-      '${Platform.environment['LOCALAPPDATA']}\\FileMover';
-  final File settings;
-  final File legacy;
+class WindowsLanguageStore {
+  WindowsLanguageStore({this._settings, this._legacy});
+
+  final File? _settings, _legacy;
+  // Resolved on use so a missing data folder is reported instead of
+  // preventing startup.
+  late final File settings =
+      _settings ?? File('${fileMoverDirectory()}\\locale.txt');
+  late final File legacy =
+      _legacy ?? File('${fileMoverDirectory()}\\languages.json');
 
   Future<String?> read() async {
     if (await settings.exists()) return (await settings.readAsString()).trim();

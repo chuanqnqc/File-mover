@@ -86,6 +86,23 @@ public static class EngineTests {
             using (var stream = new FileStream(Path.Combine(Source(root), "hello.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None)) Failure(Move(root, null));
             Assert(Directory.Exists(Source(root)), "Source lost");
         });
+        Test("check detects locked files without reading contents", delegate {
+            string root = Fixture("check"), parent = Path.Combine(root, "target"), file = Path.Combine(Source(root), "hello.txt");
+            string output = Call(root, "preflight", Source(root), parent, null, null);
+            Success(output); Assert(!output.Contains("Verifying"), "Check hashed file contents");
+            Assert(output.Contains("\"bytes\":16"), "Wrong size: " + output);
+            using (var stream = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) Failure(Call(root, "preflight", Source(root), parent, null, null));
+        });
+        Test("unreadable journals do not hide or block other operations", delegate {
+            string root = Fixture("unreadable"), journals = Path.Combine(root, "journals"); Directory.CreateDirectory(journals);
+            string damaged = Path.Combine(journals, Guid.NewGuid().ToString("N") + ".json"), empty = Path.Combine(journals, Guid.NewGuid().ToString("N") + ".json");
+            File.WriteAllText(damaged, "{ damaged"); File.WriteAllText(empty, "");
+            Success(Move(root, null));
+            string output = Call(root, "history", null, null, null, null); Success(output);
+            Assert(output.Split(new [] { "\"state\":\"unreadable\"" }, StringSplitOptions.None).Length == 3, "Damaged journals not reported: " + output);
+            Assert(output.Contains("\"state\":\"complete\""), "Readable journal hidden");
+            Assert(File.ReadAllText(damaged) == "{ damaged", "Damaged journal changed");
+        });
         Test("nested junctions and hard links rejected", delegate {
             string root = Fixture("links"); Native.CreateJunction(Path.Combine(Source(root), "nested"), Path.Combine(root, "target"));
             Failure(Move(root, null)); Native.RemoveJunction(Path.Combine(Source(root), "nested"), Path.Combine(root, "target"));
@@ -118,11 +135,12 @@ public static class EngineTests {
             Failure(Call(root, "undo", null, null, r.id, null));
             Assert(File.ReadAllText(Path.Combine(r.source, "sentinel")) == "keep", "Undo overwrote unexpected data");
         });
-        Test("cross-volume migration and undo", delegate {
+        if (String.Equals(Path.GetPathRoot(Suite), Path.GetPathRoot(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase))
+            Console.WriteLine("SKIP cross-volume migration and undo: TEMP must be on a different NTFS volume from the repository");
+        else Test("cross-volume migration and undo", delegate {
             string root = Fixture("cross-volume");
             string parent = Path.Combine(Path.GetTempPath(), "filemover-test-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(parent);
-            Assert(!String.Equals(Path.GetPathRoot(root), Path.GetPathRoot(parent), StringComparison.OrdinalIgnoreCase), "Cross-volume test requires TEMP on a different NTFS volume.");
             Success(Call(root, "move", Source(root), parent, null, null)); var r = Latest(root);
             Assert(Native.IsJunctionTo(Source(root), Path.Combine(parent, "Example")), "Cross-volume junction missing");
             Success(Call(root, "undo", null, null, r.id, null));

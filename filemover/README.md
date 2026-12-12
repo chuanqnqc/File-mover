@@ -7,7 +7,8 @@ its original path. Select a source folder and a destination **parent** folder:
 ## Usage
 
 1. Close applications using the folder and choose both folders.
-2. Click **Check folders** to validate access, contents, paths, and free space.
+2. Click **Check folders** to validate access, paths, and free space. This reads
+   sizes and metadata only; file contents are hashed during the move.
 3. Click **Apply move**, double-check the paths, acknowledge that applications
    are closed, then click **Confirm and move**.
 4. Keep applications closed until verification and cleanup finish.
@@ -25,6 +26,10 @@ On failure, partial destination/staging copies are retained for inspection; thei
 paths appear in History. Remove retained copies manually only after checking
 your restored data. Recovery stops when an unexpected directory occupies a path.
 The app never recursively deletes a junction target during cleanup.
+
+A damaged journal is listed as **Unreadable history entry** with its file path.
+It cannot be recovered or undone by the app, but other entries keep working and
+new migrations are not blocked. The app never changes or deletes that file.
 
 **Undo migration** copies and verifies the destination's current contents back
 to the original location, including files changed since migration. It removes
@@ -74,7 +79,8 @@ outside the UI process and uses a named mutex for cross-instance serialization.
 Worker assets live in `%LOCALAPPDATA%\FileMover\worker-v1`. Write-ahead journals
 live in `%LOCALAPPDATA%\FileMover\operations`; each update flushes a temporary
 file before atomic replacement. Directory identities and junction targets are
-checked before switching, recovery, and cleanup. Do not delete journals while
+checked before switching, recovery, and cleanup. The compiled worker is cached
+beside its source as `engine-<source hash>.dll` and rebuilt when the source changes. Do not delete journals while
 recovery or cleanup is pending.
 
 ## Build and tests
@@ -96,5 +102,5 @@ folder on another NTFS volume for cross-volume testing. They exercise real
 junctions, streams, read-only files, verification failure, cancellation, undo,
 conflicts, and interrupted journal states. They retain workspace fixtures for
 inspection. Cross-volume testing requires `TEMP` on a different fixed NTFS drive
-from the repository. The release executable is under
+from the repository; otherwise that one test is reported as `SKIP`. The release executable is under
 `build/windows/x64/runner/Release/`; distribute the entire Release folder.

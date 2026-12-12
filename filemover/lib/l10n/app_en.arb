@@ -136,5 +136,16 @@
   "unexpectedLink": "Unexpected link:",
   "migrationCancelled": "Migration cancelled.",
   "junctionPathIsOccupied": "Junction path is occupied:",
-  "unexpectedJunctionTarget": "Unexpected junction target:"
+  "unexpectedJunctionTarget": "Unexpected junction target:",
+  "recoveryNeedsAttention": "Recovery needs attention:",
+  "unreadableHistoryEntry": "Unreadable history entry",
+  "unreadableHistoryHelp": "FileMover could not read this entry, so it cannot recover or undo it. If that operation was interrupted, look next to the original folder and in the destination for folders whose names end in {id}. Nothing was changed or deleted.",
+  "@unreadableHistoryHelp": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "historyFile": "History file"
 }

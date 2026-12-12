@@ -5,6 +5,18 @@ import 'package:flutter/services.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 
+/// Per-user folder for settings, journals, and the Windows worker.
+String fileMoverDirectory([Map<String, String>? environment]) {
+  final values = environment ?? Platform.environment;
+  final local = values['LOCALAPPDATA'] ?? '';
+  if (local.isNotEmpty) return '$local\\FileMover';
+  final profile = values['USERPROFILE'] ?? '';
+  if (profile.isNotEmpty) return '$profile\\AppData\\Local\\FileMover';
+  throw const MigrationException(
+    'FileMover cannot find your local application data folder. Set LOCALAPPDATA and restart.',
+  );
+}
+
 abstract class MigrationService {
   Future<String?> pickFolder();
   Future<dynamic> run(
@@ -19,9 +31,7 @@ abstract class MigrationService {
 
 class WindowsMigrationService implements MigrationService {
   static const _channel = MethodChannel('filemover/folders');
-  late final Directory _root = Directory(
-    '${Platform.environment['LOCALAPPDATA']}\\FileMover',
-  );
+  late final Directory _root = Directory(fileMoverDirectory());
   Future<void>? _ready;
   bool _running = false;
 
@@ -54,7 +64,12 @@ class WindowsMigrationService implements MigrationService {
     if (_running) throw StateError('An operation is already running.');
     _running = true;
     try {
-      await (_ready ??= _prepare());
+      try {
+        await (_ready ??= _prepare());
+      } catch (_) {
+        _ready = null; // Let the next attempt retry the setup.
+        rethrow;
+      }
       final request = base64Encode(
         utf8.encode(
           jsonEncode({

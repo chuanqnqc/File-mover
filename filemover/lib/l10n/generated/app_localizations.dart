@@ -697,6 +697,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Unexpected junction target:'**
   String get unexpectedJunctionTarget;
+
+  /// No description provided for @recoveryNeedsAttention.
+  ///
+  /// In en, this message translates to:
+  /// **'Recovery needs attention:'**
+  String get recoveryNeedsAttention;
+
+  /// No description provided for @unreadableHistoryEntry.
+  ///
+  /// In en, this message translates to:
+  /// **'Unreadable history entry'**
+  String get unreadableHistoryEntry;
+
+  /// No description provided for @unreadableHistoryHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'FileMover could not read this entry, so it cannot recover or undo it. If that operation was interrupted, look next to the original folder and in the destination for folders whose names end in {id}. Nothing was changed or deleted.'**
+  String unreadableHistoryHelp(String id);
+
+  /// No description provided for @historyFile.
+  ///
+  /// In en, this message translates to:
+  /// **'History file'**
+  String get historyFile;
 }
 
 class _AppLocalizationsDelegate

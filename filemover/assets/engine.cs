@@ -90,12 +90,21 @@ public static class Engine {
     static List<Record> History() {
         var list = new List<Record>();
         foreach (string file in Directory.GetFiles(Root, "*.json")) {
-            var r = Json.Deserialize<Record>(File.ReadAllText(file));
-            Journal(r.id); r.manifest = null; list.Add(r);
+            try {
+                var r = Json.Deserialize<Record>(File.ReadAllText(file));
+                if (r == null || r.state == null || r.direction == null || r.source == null || r.destination == null) throw new IOException("Incomplete journal.");
+                Journal(r.id); r.manifest = null; list.Add(r);
+            } catch (Exception e) {
+                // One damaged journal must not hide the others. Report it and leave the file untouched.
+                list.Add(new Record { id = Path.GetFileNameWithoutExtension(file), state = "unreadable", backup = file,
+                    message = e.Message, started = File.GetLastWriteTimeUtc(file).ToString("o") });
+            }
         }
         return list.OrderByDescending(r => r.started).ToList();
     }
-    static bool Finished(string state) { return state == "complete" || state == "undone" || state == "rolledBack"; }
+    // Unreadable journals cannot be recovered by the app. They are shown in History but do not block
+    // new migrations, which never reuse or overwrite another operation's folders.
+    static bool Finished(string state) { return state == "unreadable" || state == "complete" || state == "undone" || state == "rolledBack"; }
     static void EnsureRecovered() {
         if (History().Any(r => !Finished(r.state))) throw new IOException("Resolve the pending recovery or cleanup in History before starting another migration.");
     }
@@ -145,7 +154,8 @@ public static class Engine {
         // Probe create/delete access without touching any user file.
         Probe(parent); Probe(Path.GetDirectoryName(source));
         using (Native.Open(source, Native.DELETE | Native.READ_CONTROL, 7)) { }
-        var manifest = Scan(source, true);
+        // Metadata only: the contents are hashed while migrating, under locks.
+        var manifest = Scan(source, false);
         // Windows PowerShell's .NET Framework file APIs have legacy path limits.
         // Validate the expanded backup/staging paths before renaming anything.
         foreach (var entry in manifest.Where(e => e.attributes != -1)) {
@@ -180,8 +190,13 @@ public static class Engine {
         ScanAt(root, root, entries, hash);
         return entries.OrderBy(e => e.path, StringComparer.OrdinalIgnoreCase).ToList();
     }
+    static int lastCheckProgress;
     static void ScanAt(string root, string path, List<Entry> entries, bool hash) {
         CheckCancel();
+        if (!hash && CancelPath != null && unchecked(Environment.TickCount - lastCheckProgress) >= 200) {
+            lastCheckProgress = Environment.TickCount;
+            Progress("Checking", path.Length > root.Length ? path.Substring(root.Length + 1) : "", 0, 0);
+        }
         FileAttributes attrs = File.GetAttributes(path);
         if ((attrs & FileAttributes.ReparsePoint) != 0) throw new IOException("Reparse points are unsupported: " + path);
         if ((attrs & FileAttributes.Encrypted) != 0) throw new IOException("Encrypted files are unsupported: " + path);
@@ -207,10 +222,17 @@ public static class Engine {
                     }
                     sha.TransformFinalBlock(new byte[0], 0, 0); digest = BitConverter.ToString(sha.Hash).Replace("-", "");
                 }
+            } else {
+                // Opening without reading still detects files that are locked or not accessible.
+                using (Native.DataStream(streamPath, false)) { }
             }
             entries.Add(new Entry { path = relative + suffix, directory = false, size = stream.Value, hash = digest, attributes = -1 });
         }
         if (dir) foreach (string child in Directory.GetFileSystemEntries(path)) ScanAt(root, child, entries, hash);
+    }
+    static void MatchMetadata(List<Entry> hashed, List<Entry> scanned) {
+        Match(hashed.Select(e => new Entry { path = e.path, hash = "", acl = e.acl, size = e.size, modified = e.modified,
+            created = e.created, attributes = e.attributes, directory = e.directory }).ToList(), scanned);
     }
     static void Match(List<Entry> a, List<Entry> b) {
         if (Json.Serialize(a) != Json.Serialize(b)) throw new IOException("Verification failed: file inventory, contents, streams, permissions, attributes, or timestamps differ. Original data has been retained.");
@@ -279,7 +301,8 @@ public static class Engine {
                     Native.CreateJunction(r.source, r.destination);
                     Save(r, "checkingJunction");
                     if (!Native.IsJunctionTo(r.source, r.destination)) throw new IOException("Junction target verification failed.");
-                    Match(r.manifest, ScanThroughJunction(r.source, r.destination));
+                    // The same directory was hashed just before this rename, so its contents need no second read.
+                    MatchMetadata(r.manifest, ScanThroughJunction(r.source, r.destination));
                 } else {
                     ValidateUndo(old);
                     Save(r, "removingJunction"); Native.RemoveJunction(r.source, r.destination);
@@ -302,7 +325,7 @@ public static class Engine {
     static List<Entry> ScanThroughJunction(string junction, string target) {
         // Root is intentionally a junction; enumerate its children and use target metadata for the root.
         if (!Native.IsJunctionTo(junction, target)) throw new IOException("Junction changed during verification.");
-        var result = Scan(target, true);
+        var result = Scan(target, false);
         foreach (string child in Directory.GetFileSystemEntries(junction)) {
             string corresponding = Path.Combine(target, Path.GetFileName(child));
             if (!Equal(Native.Identity(child), Native.Identity(corresponding))) throw new IOException("Access through junction did not reach the destination.");

@@ -1,3 +1,7 @@
+import 'package:filemover/l10n/generated/app_localizations_en.dart';
+import 'package:filemover/l10n/generated/app_localizations_zh.dart';
+import 'package:filemover/languages.dart';
+import 'package:filemover/localized_diagnostics.dart';
 import 'package:filemover/main.dart';
 import 'package:filemover/migration_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -51,6 +55,100 @@ Future<void> checkFolders(WidgetTester tester, FakeService service) async {
 }
 
 void main() {
+  test('data folder falls back to the user profile', () {
+    expect(
+      fileMoverDirectory({'LOCALAPPDATA': r'C:\Local'}),
+      r'C:\Local\FileMover',
+    );
+    expect(
+      fileMoverDirectory({'USERPROFILE': r'C:\Users\Me'}),
+      r'C:\Users\Me\AppData\Local\FileMover',
+    );
+    expect(() => fileMoverDirectory({}), throwsA(isA<MigrationException>()));
+  });
+
+  test('diagnostics keep recovery notes, paths, and free space', () {
+    final zh = AppLocalizationsZh(), en = AppLocalizationsEn();
+    const space =
+        'Insufficient disk space. Need 1073741824 bytes; available 1048576.';
+    expect(
+      localizedDiagnostic(space, zh, bytes),
+      '磁盘空间不足 · 需要 1.0 GiB · 可用 1.0 MiB',
+    );
+    const failed =
+        r'D:\a.txt: Access is denied. Original folder restored. Any staging/destination copy is retained for inspection.';
+    expect(localizedDiagnostic(failed, en, bytes), failed);
+    expect(
+      localizedDiagnostic(failed, zh, bytes),
+      'D:\\a.txt: Access is denied. ${zh.originalFolderRestoredAnyStagingDestination}',
+    );
+    const exists = r'The final destination already exists: D:\Moved\Example';
+    expect(
+      localizedDiagnostic(exists, zh, bytes),
+      '${zh.theFinalDestinationAlreadyExists} D:\\Moved\\Example',
+    );
+    expect(localizedDiagnostic('Something else', zh, bytes), isNull);
+  });
+
+  testWidgets('success message follows a language change', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 1600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final languages = AppLanguages.english();
+    await tester.pumpWidget(
+      MyApp(service: FakeService(), languages: languages),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(0), r'C:\Games\Example');
+    await tester.enterText(find.byType(TextField).at(1), r'D:\Moved');
+    await tester.pump();
+    await tester.tap(find.text('Check folders'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apply move'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Checkbox));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm and move'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(AppLocalizationsEn().migrationVerifiedTheOriginalPathNow),
+      findsOneWidget,
+    );
+    await languages.select('zh');
+    await tester.pumpAndSettle();
+    expect(
+      find.text(AppLocalizationsZh().migrationVerifiedTheOriginalPathNow),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('unreadable history entry is shown and does not block moves', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 1600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final service = FakeService()
+      ..history = [
+        {
+          'id': 'broken',
+          'source': null,
+          'destination': null,
+          'state': 'unreadable',
+          'backup': r'C:\Data\broken.json',
+          'message': 'Invalid JSON',
+          'started': 'today',
+        },
+      ];
+    await checkFolders(tester, service);
+    expect(find.text('Unreadable history entry'), findsOneWidget);
+    expect(find.text(r'C:\Data\broken.json'), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Apply move'))
+          .onPressed,
+      isNotNull,
+    );
+  });
+
   testWidgets('move requires explicit second confirmation and acknowledgment', (
     tester,
   ) async {

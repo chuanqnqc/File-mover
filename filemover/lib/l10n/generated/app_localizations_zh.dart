@@ -324,4 +324,18 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get unexpectedJunctionTarget => '目录联接目标与预期不符：';
+
+  @override
+  String get recoveryNeedsAttention => '恢复需要处理：';
+
+  @override
+  String get unreadableHistoryEntry => '无法读取的历史记录';
+
+  @override
+  String unreadableHistoryHelp(String id) {
+    return 'FileMover 无法读取此记录，因此无法恢复或撤销该操作。如果该操作曾中断，请在原文件夹旁边和目标位置查找名称以 $id 结尾的文件夹。未更改或删除任何内容。';
+  }
+
+  @override
+  String get historyFile => '历史记录文件';
 }

@@ -99,5 +99,9 @@
   "unexpectedLink": "发现非预期的链接：",
   "migrationCancelled": "迁移已取消。",
   "junctionPathIsOccupied": "目录联接路径被占用：",
-  "unexpectedJunctionTarget": "目录联接目标与预期不符："
+  "unexpectedJunctionTarget": "目录联接目标与预期不符：",
+  "recoveryNeedsAttention": "恢复需要处理：",
+  "unreadableHistoryEntry": "无法读取的历史记录",
+  "unreadableHistoryHelp": "FileMover 无法读取此记录，因此无法恢复或撤销该操作。如果该操作曾中断，请在原文件夹旁边和目标位置查找名称以 {id} 结尾的文件夹。未更改或删除任何内容。",
+  "historyFile": "历史记录文件"
 }

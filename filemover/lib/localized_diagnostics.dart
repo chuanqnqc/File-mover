@@ -1,8 +1,18 @@
 import 'l10n/generated/app_localizations.dart';
 
-// Worker and existing journals carry English diagnostic text.
-String? localizedDiagnostic(String raw, AppLocalizations l10n) {
-  final message = raw.trimLeft();
+final _space = RegExp(r'^\. Need (\d+) bytes; available (\d+)\.');
+
+/// Translates the English text carried by the worker and existing journals.
+///
+/// A message can join several sentences, such as a failure followed by what
+/// recovery did. Every known sentence is translated, and everything else
+/// (paths, Windows errors) is kept. Returns null when nothing is recognized.
+String? localizedDiagnostic(
+  String raw,
+  AppLocalizations l10n,
+  String Function(num) formatBytes,
+) {
+  final message = raw.trim();
   final summaries = {
     'Verification failed: file inventory, contents, streams, permissions, attributes, or timestamps differ. Original data has been retained.':
         l10n.verificationFailedFileInventoryContentsStreams,
@@ -73,10 +83,28 @@ String? localizedDiagnostic(String raw, AppLocalizations l10n) {
     'Insufficient disk space': l10n.insufficientDiskSpace,
     'Protected directory:': l10n.protectedDirectory,
     'Migration cancelled.': l10n.migrationCancelled,
+    'Recovery needs attention:': l10n.recoveryNeedsAttention,
     'Unexpected link:': l10n.unexpectedLink,
   };
-  for (final entry in summaries.entries) {
-    if (message.startsWith(entry.key)) return entry.value;
+  final known = RegExp(summaries.keys.map(RegExp.escape).join('|'));
+  final result = StringBuffer();
+  var end = 0;
+  for (final match in known.allMatches(message)) {
+    result
+      ..write(message.substring(end, match.start))
+      ..write(summaries[match[0]]);
+    end = match.end;
+    if (match[0] == 'Insufficient disk space') {
+      final space = _space.firstMatch(message.substring(end));
+      if (space != null) {
+        final required = formatBytes(num.parse(space[1]!));
+        final free = formatBytes(num.parse(space[2]!));
+        result.write(' · ${l10n.spaceSummary(required, free)}');
+        end += space.end;
+      }
+    }
   }
-  return null;
+  if (end == 0) return null;
+  result.write(message.substring(end));
+  return result.toString();
 }

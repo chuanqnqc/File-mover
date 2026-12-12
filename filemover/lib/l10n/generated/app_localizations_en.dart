@@ -364,4 +364,18 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get unexpectedJunctionTarget => 'Unexpected junction target:';
+
+  @override
+  String get recoveryNeedsAttention => 'Recovery needs attention:';
+
+  @override
+  String get unreadableHistoryEntry => 'Unreadable history entry';
+
+  @override
+  String unreadableHistoryHelp(String id) {
+    return 'FileMover could not read this entry, so it cannot recover or undo it. If that operation was interrupted, look next to the original folder and in the destination for folders whose names end in $id. Nothing was changed or deleted.';
+  }
+
+  @override
+  String get historyFile => 'History file';
 }
